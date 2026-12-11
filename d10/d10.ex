@@ -1,5 +1,4 @@
-
-defmodule Dijkstra do
+defmodule Room do
   def can_visit(room, x, y) do
     line = Enum.at(room, y)
     if line == nil do
@@ -13,8 +12,16 @@ defmodule Dijkstra do
       end
     end
   end
-  def step(room, map, visited) do
 
+  def find_symbols(room, char) do
+    room
+    |> Enum.with_index()
+    |> Enum.flat_map(fn {line, y} -> line |> Enum.with_index() |> Enum.flat_map(fn {c, x} -> if c == char, do: [{x, y}], else: [] end) end)
+  end
+end
+
+defmodule Dijkstra do
+  def step(room, map, visited) do
     unvisited =
       map
       |> Enum.filter(fn {k, _} -> not MapSet.member?(visited, k) end)
@@ -26,7 +33,7 @@ defmodule Dijkstra do
         |> Enum.min_by(fn {_, v} -> v end)
       new_coords =
         [{x-1, y}, {x+1, y}, {x, y-1}, {x, y+1}]
-        |> Enum.filter(fn {xx, yy} -> can_visit(room, xx, yy) and not MapSet.member?(visited, {xx, yy}) end)
+        |> Enum.filter(fn {xx, yy} -> Room.can_visit(room, xx, yy) and not MapSet.member?(visited, {xx, yy}) end)
         |> Map.from_keys(dist+1)
       map = Map.merge(map, new_coords)
       step(room, map, visited |> MapSet.put({x, y}))
@@ -34,14 +41,8 @@ defmodule Dijkstra do
   end
 
   def solve(room) do
-    robots =
-      room
-      |> Enum.with_index()
-      |> Enum.flat_map(fn {line, y} -> line |> Enum.with_index() |> Enum.flat_map(fn {c, x} -> if c == ?@, do: [{x, y}], else: [] end) end)
-    shelters =
-      room
-      |> Enum.with_index()
-      |> Enum.flat_map(fn {line, y} -> line |> Enum.with_index() |> Enum.flat_map(fn {c, x} -> if c == ?S, do: [{x, y}], else: [] end) end)
+    robots = Room.find_symbols(room, ?@)
+    shelters = Room.find_symbols(room, ?S)
     rmap = Map.from_keys(robots, 0)
     rmap = step(room, rmap, MapSet.new())
     shelters |> Enum.reduce(0, fn k, acc -> acc + rmap[k] end)
@@ -54,39 +55,51 @@ s01 = fn fname ->
 end
 
 defmodule AStar do
-  def step(room, rmap, smap, open_set, closed_set) do
-    dist = fn x0, y0, x1, y1 ->
-      dx = x1 - x0
-      dy = y1 - y0
-      Float.pow((dx * dx + dy * dy) * 1.0, 0.5)
-    end
-
+  def step(room, dmap, shelters, open_set, closed_set) do
     h = fn robots ->
-      Enum.zip(robots, smap)
-      |> Enum.reduce(0, fn {{rx, ry}, {sx, sy}}, acc -> acc + dist(rx, ry, sx, sy) end)
+      robots
+      |> Enum.map(fn {rx, ry} -> dmap[{rx, ry}] end)
+      |> Enum.max()
     end
 
     {nrobots, ng} =
       open_set
-      |> Enum.min_by(fn {robots, g} -> g + h(robots) end)
+      |> Enum.min_by(fn {robots, g} -> g + h.(robots) end)
+    nlen = 1
 
-    [{-1, 0}, {1, 0}, {0, -1}, {0, 1}]
-    |> Enum.flat_map(fn {dx, dy} ->
-      
-    end)
+    nh = h.(nrobots)
+    if nh == 0 do
+      div(ng, nlen)
+    else
+      closed_set = MapSet.put(closed_set, nrobots)
+      neighbours =
+        [{-1, 0}, {1, 0}, {0, -1}, {0, 1}]
+        |> Enum.flat_map(fn {dx, dy} ->
+          nrobots = nrobots |> Enum.map(fn {x, y} -> if room[{x + dx, y + dy}], do: {x + dx, y + dy}, else: {x, y} end)
+          cond do
+            closed_set |> MapSet.member?(nrobots) -> []
+            Map.has_key?(open_set, nrobots) and open_set[nrobots] <= ng + nlen -> []
+            true -> [{nrobots, ng + nlen}]
+          end
+        end)
+      open_set = open_set |> Map.delete(nrobots) |> Map.merge(Map.new(neighbours))
+      step(room, dmap, shelters, open_set, closed_set)
+    end
   end
+
   def solve(room) do
-    robots =
+    IO.puts("Solving room")
+    room_map =
       room
       |> Enum.with_index()
-      |> Enum.flat_map(fn {line, y} -> line |> Enum.with_index() |> Enum.flat_map(fn {c, x} -> if c == ?@, do: [{x, y}], else: [] end) end)
-    shelters =
-      room
-      |> Enum.with_index()
-      |> Enum.flat_map(fn {line, y} -> line |> Enum.with_index() |> Enum.flat_map(fn {c, x} -> if c == ?S, do: [{x, y}], else: [] end) end)
-    rmap = robots |> List.to_tuple()
-    smap = shelters |> List.to_tuple()
-    step(room, rmap, smap, MapSet.new([{rmap, 0}]), MapSet.new())
+      |> Enum.flat_map(fn {line, y} -> line |> Enum.with_index() |> Enum.map(fn {c, x} -> {{x, y}, c != ?#} end) end)
+      |> Map.new()
+    robots = Room.find_symbols(room, ?@)
+    shelters = Room.find_symbols(room, ?S)
+    dmap = Dijkstra.step(room, Map.from_keys(shelters, 0), MapSet.new())
+    steps = step(room_map, dmap, shelters, %{robots => 0}, MapSet.new())
+    IO.puts("# of steps: #{steps}")
+    steps
   end
 end
 
